@@ -1,0 +1,297 @@
+<!doctype html>
+<html>
+  <head>
+    <base target="_top" />
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Telegram WebApp + Sheets (POC)</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #0b0f14;
+        --fg: #e8eef6;
+        --muted: #9bb0c6;
+        --card: #121a24;
+        --border: #223246;
+        --btn: #2a7cff;
+        --btn-fg: #ffffff;
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #f7f9fc;
+          --fg: #0b1220;
+          --muted: #4b5b73;
+          --card: #ffffff;
+          --border: #d9e2ef;
+          --btn: #2a7cff;
+          --btn-fg: #ffffff;
+        }
+      }
+      body {
+        margin: 0;
+        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial, "Apple Color Emoji",
+          "Segoe UI Emoji";
+        background: var(--bg);
+        color: var(--fg);
+      }
+      .wrap {
+        max-width: 880px;
+        margin: 0 auto;
+        padding: 16px;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 14px;
+        margin-bottom: 12px;
+      }
+      h1 {
+        font-size: 18px;
+        margin: 0 0 8px;
+      }
+      .muted {
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.35;
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      button {
+        appearance: none;
+        border: 0;
+        border-radius: 10px;
+        padding: 10px 12px;
+        background: var(--btn);
+        color: var(--btn-fg);
+        font-weight: 700;
+        cursor: pointer;
+      }
+      button.secondary {
+        background: transparent;
+        color: var(--fg);
+        border: 1px solid var(--border);
+      }
+      input[type="text"] {
+        flex: 1;
+        min-width: 240px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        padding: 10px 12px;
+        background: transparent;
+        color: var(--fg);
+      }
+      pre {
+        margin: 10px 0 0;
+        padding: 10px;
+        border-radius: 10px;
+        background: rgba(0, 0, 0, 0.22);
+        overflow: auto;
+        border: 1px solid var(--border);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        border-bottom: 1px solid var(--border);
+        padding: 10px 8px;
+        text-align: left;
+        font-size: 13px;
+      }
+      th {
+        font-size: 12px;
+        color: var(--muted);
+        font-weight: 700;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="card">
+        <h1>POC: Telegram Web App → Google Apps Script → Google Sheets</h1>
+        <div class="muted">
+          Эта страница отдаётся из Apps Script Web App. Дальше она дергает JSON API этого же Web App (POST /exec),
+          чтобы читать/писать строки в Google Таблицу.
+        </div>
+        <pre id="tgInfo">Loading Telegram context…</pre>
+      </div>
+
+      <div class="card">
+        <div class="row">
+          <input id="text" type="text" placeholder="Текст для записи в таблицу (например: Привет!)" />
+          <button id="btnAdd">Add row</button>
+          <button id="btnLoad" class="secondary">Load last 20</button>
+          <button id="btnPing" class="secondary">Ping</button>
+        </div>
+        <div class="muted" style="margin-top: 8px">
+          Проверка Telegram <code>initData</code> на сервере отключена (POC). Если открыто не из Telegram, просто не
+          будет user id/username.
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content: space-between">
+          <div>
+            <div style="font-weight: 800">Rows</div>
+            <div class="muted">Последние записи из листа <code>data</code>.</div>
+          </div>
+          <div class="muted" id="status"></div>
+        </div>
+        <div style="overflow: auto; margin-top: 8px">
+          <table>
+            <thead>
+              <tr>
+                <th>ts</th>
+                <th>telegram_user_id</th>
+                <th>telegram_username</th>
+                <th>text</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const tg = window.Telegram ? window.Telegram.WebApp : null;
+
+      function pretty(obj) {
+        return JSON.stringify(obj, null, 2);
+      }
+
+      function setStatus(s) {
+        document.getElementById("status").textContent = s || "";
+      }
+
+      function renderRows(items) {
+        const tbody = document.getElementById("rows");
+        tbody.innerHTML = "";
+        for (const r of items || []) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td>${escapeHtml(r.ts || "")}</td>
+            <td>${escapeHtml(String(r.telegram_user_id || ""))}</td>
+            <td>${escapeHtml(r.telegram_username || "")}</td>
+            <td>${escapeHtml(r.text || "")}</td>
+          `;
+          tbody.appendChild(tr);
+        }
+      }
+
+      function escapeHtml(s) {
+        return String(s)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&#039;");
+      }
+
+      function getClientMeta() {
+        return {
+          ua: navigator.userAgent,
+          tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          href: String(window.location.href),
+          tg: tg
+            ? {
+                version: tg.version,
+                platform: tg.platform,
+                colorScheme: tg.colorScheme,
+                initDataLength: (tg.initData || "").length,
+              }
+            : null,
+        };
+      }
+
+      async function api(action, payload) {
+        if (!tg) {
+          throw new Error("Telegram.WebApp not found. Open this page from Telegram.");
+        }
+        // Primary (and intended) path: Apps Script HtmlService RPC.
+        if (!(window.google && google.script && google.script.run)) {
+          throw new Error("google.script.run not found. Open the app from the deployed Apps Script Web App.");
+        }
+
+        const initData = tg.initData || "";
+        const payloadJson = JSON.stringify(payload || {});
+        const clientMetaJson = JSON.stringify(getClientMeta());
+        return await new Promise((resolve, reject) => {
+          google.script.run
+            .withSuccessHandler((data) => resolve(data))
+            .withFailureHandler((err) => {
+              const msg = (err && err.message) || String(err);
+              reject(new Error(msg));
+            })
+            .api(action, initData, payloadJson, clientMetaJson);
+        });
+      }
+
+      async function loadRows() {
+        setStatus("Loading…");
+        try {
+          const data = await api("list", { limit: 20 });
+          renderRows(data.items);
+          setStatus(`OK (${data.items.length})`);
+        } catch (e) {
+          setStatus(`Error: ${e.message}`);
+        }
+      }
+
+      async function addRow() {
+        const text = document.getElementById("text").value.trim();
+        if (!text) return;
+
+        setStatus("Saving…");
+        try {
+          await api("append", { text });
+          document.getElementById("text").value = "";
+          await loadRows();
+        } catch (e) {
+          setStatus(`Error: ${e.message}`);
+        }
+      }
+
+      async function ping() {
+        setStatus("Pinging…");
+        try {
+          const data = await api("ping", {});
+          setStatus(`OK (serverTime=${data.serverTime})`);
+        } catch (e) {
+          setStatus(`Error: ${e.message}`);
+        }
+      }
+
+      (function init() {
+        const info = document.getElementById("tgInfo");
+        if (!tg) {
+          info.textContent = "Telegram.WebApp not found. This page must be opened inside Telegram.";
+          return;
+        }
+        tg.ready();
+        tg.expand();
+
+        info.textContent = pretty({
+          version: tg.version,
+          platform: tg.platform,
+          colorScheme: tg.colorScheme,
+          initDataLength: (tg.initData || "").length,
+          initDataUnsafe: tg.initDataUnsafe,
+        });
+
+        document.getElementById("btnLoad").addEventListener("click", loadRows);
+        document.getElementById("btnAdd").addEventListener("click", addRow);
+        document.getElementById("btnPing").addEventListener("click", ping);
+      })();
+    </script>
+  </body>
+</html>
+
+
