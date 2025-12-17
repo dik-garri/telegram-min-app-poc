@@ -1,0 +1,21 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Logs
+*.log
+
+# Node / tooling (if added later)
+node_modules/
+dist/
+build/
+.env
+.env.*
+
+# Google Apps Script / clasp (if used)
+.clasp.json
+.claspignore
+
+
